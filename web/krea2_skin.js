@@ -1860,15 +1860,18 @@ function buildPanel(node) {
                      ["KOOK", "KOOK"], ["SFW", "SFW"], ["19+", "19+"],
                      ["Krea2-Moss-Anima", "Moss-Anima"], ["手动", "手动"]];
     const knownSrc = new Set(srcList.map((x) => x[0]));
+    // 点一下选中该分类；再点同一个（第二下）取消筛选，回到「全部」
+    const setSrc = (value) => {
+      const next = gallerySrc === value ? "" : value;
+      gallerySrc = next;
+      galleryPage = 1;
+      for (const c of srcChips) c.classList.toggle("on", String(c.dataset.v || "") === next);
+      render();
+    };
     for (const [value, label] of srcList) {
       const chip = el("button", "k2g-chip" + (value === gallerySrc ? " on" : ""), label);
       chip.type = "button";
-      chip.onclick = () => {
-        gallerySrc = value;
-        galleryPage = 1;
-        for (const c of srcChips) c.classList.toggle("on", c.dataset.v === value);
-        render();
-      };
+      chip.onclick = () => setSrc(value);
       chip.dataset.v = value;
       srcChips.push(chip);
       tools.appendChild(chip);
@@ -1896,12 +1899,7 @@ function buildPanel(node) {
       const chip = el("button", "k2g-chip" + (value === gallerySrc ? " on" : ""), value);
       chip.type = "button";
       chip.dataset.v = value;
-      chip.onclick = () => {
-        gallerySrc = value;
-        galleryPage = 1;
-        for (const c of srcChips) c.classList.toggle("on", c.dataset.v === value);
-        render();
-      };
+      chip.onclick = () => setSrc(value);
       srcChips.push(chip);
       tools.insertBefore(chip, chipStar);
     };
