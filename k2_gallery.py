@@ -999,3 +999,131 @@ async def gallery_open_output(request):
         return web.json_response({"ok": True, "path": str(target)})
     except Exception as exc:
         return web.json_response({"ok": False, "error": str(exc)[:120]}, status=500)
+
+
+# ---------------------------------------------------------------------------
+# 目录浏览：直接读 ComfyUI 的 output / input 目录
+# 子目录当分类（全局，跨所有出图），点一张图就存进词图库，元数据照样自动读
+# ---------------------------------------------------------------------------
+
+_BROWSE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+_BROWSE_LIMIT = 400
+
+
+def _browse_root(kind):
+    if str(kind or "").strip().lower() == "input":
+        return Path(folder_paths.get_input_directory()).resolve()
+    return Path(folder_paths.get_output_directory()).resolve()
+
+
+def _browse_dir(root, sub=""):
+    try:
+        target = (root / str(sub or "")).resolve()
+    except (OSError, ValueError):
+        return None
+    if not target.is_relative_to(root):
+        return None
+    return target if target.is_dir() else None
+
+
+def _rel_path(root, path):
+    if path == root:
+        return ""
+    try:
+        return str(path.relative_to(root)).replace("\\", "/")
+    except ValueError:
+        return ""
+
+
+def browse_payload(kind="output", sub="", limit=_BROWSE_LIMIT):
+    root = _browse_root(kind)
+    target = _browse_dir(root, sub)
+    if target is None:
+        raise ValueError("bad_path")
+    dirs = []
+    files = []
+    try:
+        children = list(target.iterdir())
+    except OSError:
+        raise ValueError("read_failed")
+    for entry in children:
+        try:
+            if entry.is_dir():
+                count = 0
+                try:
+                    for child in entry.iterdir():
+                        if child.suffix.lower() in _BROWSE_EXT:
+                            count += 1
+                except OSError:
+                    count = 0
+                dirs.append({"name": entry.name, "path": _rel_path(root, entry), "images": count})
+            elif entry.suffix.lower() in _BROWSE_EXT:
+                stat = entry.stat()
+                files.append({
+                    "filename": entry.name,
+                    "subfolder": _rel_path(root, entry.parent),
+                    "size": stat.st_size,
+                    "mtime": int(stat.st_mtime),
+                })
+        except OSError:
+            continue
+    dirs.sort(key=lambda d: d["name"].lower())
+    files.sort(key=lambda f: f["mtime"], reverse=True)
+    at_root = target == root
+    return {
+        "kind": "input" if str(kind or "").strip().lower() == "input" else "output",
+        "path": _rel_path(root, target),
+        "parent": None if at_root else _rel_path(root, target.parent),
+        "at_root": at_root,
+        "dirs": dirs,
+        "files": files[:limit],
+        "total": len(files),
+        "limit": limit,
+    }
+
+
+@routes.get("/luori/k2/browse")
+async def browse_list(request):
+    kind = request.query.get("kind", "output")
+    sub = request.query.get("path", "")
+    try:
+        return web.json_response(browse_payload(kind, sub), headers={"Cache-Control": "no-store"})
+    except ValueError as exc:
+        return web.json_response({"error": str(exc)[:120]}, status=400)
+    except Exception as exc:
+        return web.json_response({"error": str(exc)[:120]}, status=500)
+
+
+@routes.post("/luori/k2/browse/save")
+async def browse_save(request):
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"error": "bad_request"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response({"error": "bad_request"}, status=400)
+    kind = str(body.get("kind") or "output")
+    sub = str(body.get("subfolder") or "")
+    name = str(body.get("filename") or "")
+    if not name or name.startswith(".") or "/" in name or "\\" in name:
+        return web.json_response({"error": "bad_name"}, status=400)
+    root = _browse_root(kind)
+    target = _browse_dir(root, sub)
+    if target is None:
+        return web.json_response({"error": "bad_path"}, status=400)
+    source = (target / name).resolve()
+    if not source.is_relative_to(target) or not source.is_file():
+        return web.json_response({"error": "not_found"}, status=404)
+    try:
+        if source.stat().st_size > MAX_UPLOAD:
+            return web.json_response({"error": "too_large"}, status=413)
+        data = source.read_bytes()
+    except OSError:
+        return web.json_response({"error": "read_failed"}, status=500)
+    try:
+        row = add_upload(data, body.get("prompt", ""), name, "目录存档")
+        return web.json_response({"item": row, "total": len(_read().get("items", []))}, status=201)
+    except OverflowError:
+        return web.json_response({"error": "full", "limit": LIMIT}, status=409)
+    except ValueError as exc:
+        return web.json_response({"error": str(exc)}, status=400)

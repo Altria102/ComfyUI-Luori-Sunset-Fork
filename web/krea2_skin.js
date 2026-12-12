@@ -1921,6 +1921,10 @@ function buildPanel(node) {
       }
       setTimeout(() => { btnOutput.textContent = label; btnOutput.dataset.busy = "0"; }, 1400);
     };
+    const btnBrowse = el("button", "k2g-act", "🗂 目录");
+    btnBrowse.type = "button";
+    btnBrowse.title = "浏览 ComfyUI 的 output / input 目录，子目录当分类，点图直接存档";
+    btnBrowse.onclick = () => askBrowse();
     const btnAdd = el("button", "k2g-act", "+ 手动添加");
     btnAdd.type = "button";
     btnAdd.onclick = () => askAdd();
@@ -1943,7 +1947,7 @@ function buildPanel(node) {
       btnCompact.classList.toggle("on", galleryCompact);
       grid.classList.toggle("k2g-compact", galleryCompact);
     };
-    tools.append(chipStar, chipDup, sortSel, spacer, btnOutput, btnAdd, btnCompact);
+    tools.append(chipStar, chipDup, sortSel, spacer, btnBrowse, btnOutput, btnAdd, btnCompact);
 
     const grid = el("div", "k2g-grid");
     const foot = el("div", "k2g-foot");
@@ -2382,6 +2386,172 @@ function buildPanel(node) {
       conf.appendChild(box);
       conf.addEventListener("click", (ev) => { if (ev.target === conf) conf.remove(); });
       win.appendChild(conf);
+    };
+
+    const ensureBrowseCSS = () => {
+      if (document.getElementById("k2b-css")) return;
+      const st = document.createElement("style");
+      st.id = "k2b-css";
+      st.textContent = [
+        ".k2b-bar{display:flex;align-items:center;gap:8px;margin:2px 0 10px;flex-wrap:wrap;}",
+        ".k2b-crumb{flex:1;min-width:80px;font:12px/1.5 inherit;color:#CFC6F5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}",
+        ".k2b-crumb b{color:#fff;font-weight:600;}",
+        ".k2b-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px;",
+        "  max-height:min(52vh,460px);overflow:auto;padding:4px 2px 8px;}",
+        ".k2b-item{position:relative;border-radius:10px;overflow:hidden;background:rgba(255,255,255,.05);",
+        "  border:1px solid rgba(255,255,255,.10);cursor:pointer;aspect-ratio:1/1;",
+        "  display:flex;align-items:center;justify-content:center;}",
+        ".k2b-item:hover{border-color:rgba(255,138,61,.65);}",
+        ".k2b-item img{width:100%;height:100%;object-fit:cover;display:block;}",
+        ".k2b-folder{flex-direction:column;gap:4px;padding:8px;text-align:center;}",
+        ".k2b-folder .k2b-ico{font-size:22px;line-height:1;}",
+        ".k2b-name{font:11px/1.35 inherit;color:#DDD6FF;word-break:break-all;max-height:2.8em;overflow:hidden;}",
+        ".k2b-badge{position:absolute;right:6px;top:6px;padding:1px 6px;border-radius:999px;",
+        "  background:rgba(0,0,0,.64);font:10px/1.6 inherit;color:#FFD166;}",
+        ".k2b-ok{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;",
+        "  background:rgba(76,222,128,.30);color:#fff;font:600 20px/1 inherit;}",
+        ".k2b-empty{grid-column:1/-1;padding:26px 0;text-align:center;color:#8F86B5;font:12px/1.5 inherit;}",
+      ].join("");
+      document.head.appendChild(st);
+    };
+
+    const askBrowse = () => {
+      ensureBrowseCSS();
+      const old = win.querySelector(".k2g-conf");
+      if (old) old.remove();
+      const conf = el("div", "k2g-conf");
+      const box = el("div", "k2g-cbox");
+      box.style.width = "min(900px,94%)";
+      box.style.maxWidth = "900px";
+      const title = el("div", "k2g-ct", "目录浏览");
+      const desc = el("p", "k2g-cp", "子目录就是分类。点图片直接存进词图库，元数据自动读。");
+      const bar = el("div", "k2b-bar");
+      const kindOut = el("button", "k2g-btn", "output");
+      const kindIn = el("button", "k2g-btn", "input");
+      const crumb = el("div", "k2b-crumb", "");
+      const up = el("button", "k2g-btn", "↑ 上一级");
+      const closeBtn = el("button", "k2g-btn", "关闭");
+      kindOut.type = kindIn.type = up.type = closeBtn.type = "button";
+      bar.append(kindOut, kindIn, crumb, up, closeBtn);
+      const gridBox = el("div", "k2b-grid");
+      box.append(title, desc, bar, gridBox);
+      conf.appendChild(box);
+      conf.addEventListener("click", (ev) => { if (ev.target === conf) conf.remove(); });
+      win.appendChild(conf);
+
+      let kind = "output";
+      let path = "";
+      let parentPath = null;
+      let busy = false;
+
+      const paintKind = () => {
+        kindOut.classList.toggle("pri", kind === "output");
+        kindIn.classList.toggle("pri", kind === "input");
+      };
+
+      const load = async () => {
+        gridBox.replaceChildren(el("div", "k2b-empty", "读取中…"));
+        try {
+          const data = await gReq("/luori/k2/browse?kind=" + encodeURIComponent(kind) +
+            "&path=" + encodeURIComponent(path));
+          paint(data);
+        } catch (e) {
+          gridBox.replaceChildren(el("div", "k2b-empty", "读取失败：" + e.message));
+        }
+      };
+
+      const saveOne = async (item, file) => {
+        if (busy || item.dataset.done === "1") return;
+        busy = true;
+        item.style.outline = "2px solid #FF8A3D";
+        try {
+          await gReq("/luori/k2/browse/save", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ kind, subfolder: file.subfolder, filename: file.filename }),
+          });
+          item.dataset.done = "1";
+          item.append(el("div", "k2b-ok", "✓"));
+          await load();
+        } catch (e) {
+          item.style.outline = "";
+          const msg = e.message === "full" ? "词图库已满"
+            : e.message === "empty_prompt" ? "图里没有元数据"
+              : e.message === "too_large" ? "超过 20MB"
+                : "存档失败";
+          const tip = el("div", "k2b-ok", msg);
+          tip.style.background = "rgba(255,61,113,.80)";
+          tip.style.fontSize = "12px";
+          tip.style.padding = "0 6px";
+          tip.style.textAlign = "center";
+          item.append(tip);
+          setTimeout(() => { try { tip.remove(); } catch (e2) { } }, 2200);
+        } finally {
+          busy = false;
+        }
+      };
+
+      const paint = (data) => {
+        parentPath = data.parent;
+        crumb.replaceChildren();
+        crumb.append(el("b", null, data.kind));
+        crumb.append(document.createTextNode(data.path ? " / " + data.path.split("/").join(" / ") : " /"));
+        up.disabled = !!data.at_root || data.parent === null;
+
+        const kids = [];
+        for (const d of data.dirs) {
+          const item = el("div", "k2b-item k2b-folder");
+          item.append(el("div", "k2b-ico", "📁"));
+          item.append(el("div", "k2b-name", d.name));
+          item.append(el("div", "k2b-badge", String(d.images)));
+          item.title = d.path + "（" + d.images + " 张图）";
+          item.onclick = () => { path = d.path; load(); };
+          kids.push(item);
+        }
+        for (const f of data.files) {
+          const item = el("div", "k2b-item");
+          const img = el("img");
+          img.loading = "lazy";
+          img.decoding = "async";
+          img.src = api.apiURL("/view?filename=" + encodeURIComponent(f.filename) +
+            "&subfolder=" + encodeURIComponent(f.subfolder) +
+            "&type=" + encodeURIComponent(data.kind) + "&preview=webp;70");
+          img.alt = f.filename;
+          item.append(img);
+          item.title = f.filename + "\n点一下存进词图库";
+          item.onclick = () => saveOne(item, f);
+          kids.push(item);
+        }
+        gridBox.replaceChildren(...kids);
+        if (!kids.length) {
+          gridBox.append(el("div", "k2b-empty", "这个目录里没有图片"));
+        } else if (data.total > data.files.length) {
+          gridBox.append(el("div", "k2b-empty",
+            "共 " + data.total + " 张，只显示最新的 " + data.files.length + " 张"));
+        }
+      };
+
+      kindOut.onclick = () => {
+        if (kind === "output") return;
+        kind = "output";
+        path = "";
+        paintKind();
+        load();
+      };
+      kindIn.onclick = () => {
+        if (kind === "input") return;
+        kind = "input";
+        path = "";
+        paintKind();
+        load();
+      };
+      up.onclick = () => {
+        path = parentPath === null ? "" : parentPath;
+        load();
+      };
+      closeBtn.onclick = () => conf.remove();
+      paintKind();
+      load();
     };
 
     const srcKey = (s) => {
