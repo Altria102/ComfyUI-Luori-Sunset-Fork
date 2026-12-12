@@ -2411,6 +2411,11 @@ function buildPanel(node) {
         ".k2b-ok{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;",
         "  background:rgba(76,222,128,.30);color:#fff;font:600 20px/1 inherit;}",
         ".k2b-empty{grid-column:1/-1;padding:26px 0;text-align:center;color:#8F86B5;font:12px/1.5 inherit;}",
+        ".k2b-item.k2b-on{border-color:#FF8A3D;box-shadow:0 0 0 2px rgba(255,138,61,.55) inset;}",
+        ".k2b-mark{position:absolute;left:6px;top:6px;width:18px;height:18px;border-radius:50%;",
+        "  background:#FF8A3D;color:#1B0F33;font:700 12px/18px inherit;text-align:center;}",
+        ".k2b-foot{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;}",
+        ".k2b-note{flex:1;min-width:60px;font:11px/1.5 inherit;color:#9A92BE;text-align:right;}",
       ].join("");
       document.head.appendChild(st);
     };
@@ -2431,10 +2436,29 @@ function buildPanel(node) {
       const crumb = el("div", "k2b-crumb", "");
       const up = el("button", "k2g-btn", "↑ 上一级");
       const closeBtn = el("button", "k2g-btn", "关闭");
-      kindOut.type = kindIn.type = up.type = closeBtn.type = "button";
-      bar.append(kindOut, kindIn, crumb, up, closeBtn);
+      const browseSortSel = el("select", "k2g-sort");
+      browseSortSel.title = "排序方式";
+      [["new", "最新优先"], ["old", "最早优先"], ["nameAsc", "名称 A→Z"], ["nameDesc", "名称 Z→A"]]
+        .forEach(([v, t]) => {
+          const op = el("option", null, t);
+          op.value = v;
+          if (v === "new") op.selected = true;
+          browseSortSel.appendChild(op);
+        });
+      const multiBtn = el("button", "k2g-btn", "多选");
+      multiBtn.title = "开：点图勾选，最后一起存档；关：点一张存一张";
+      kindOut.type = kindIn.type = up.type = closeBtn.type = multiBtn.type = "button";
+      bar.append(kindOut, kindIn, crumb, browseSortSel, multiBtn, up, closeBtn);
       const gridBox = el("div", "k2b-grid");
-      box.append(title, desc, bar, gridBox);
+      const footRow = el("div", "k2b-foot");
+      const selAllBtn = el("button", "k2g-btn", "全选本页");
+      const selNoneBtn = el("button", "k2g-btn", "清空选择");
+      const saveSelBtn = el("button", "k2g-btn pri", "存档选中 (0)");
+      const footNote = el("div", "k2b-note", "");
+      selAllBtn.type = selNoneBtn.type = saveSelBtn.type = "button";
+      footRow.append(selAllBtn, selNoneBtn, saveSelBtn, footNote);
+      footRow.style.display = "none";
+      box.append(title, desc, bar, gridBox, footRow);
       conf.appendChild(box);
       conf.addEventListener("click", (ev) => { if (ev.target === conf) conf.remove(); });
       win.appendChild(conf);
@@ -2443,6 +2467,12 @@ function buildPanel(node) {
       let path = "";
       let parentPath = null;
       let busy = false;
+      let browseSort = "new";
+      let browseMulti = false;
+      let lastData = null;
+      let pageFiles = [];
+      const browseSel = new Set();
+      const keyOf = (f) => String(f.subfolder || "") + "|" + f.filename;
 
       const paintKind = () => {
         kindOut.classList.toggle("pri", kind === "output");
@@ -2492,6 +2522,8 @@ function buildPanel(node) {
       };
 
       const paint = (data) => {
+        lastData = data;
+        pageFiles = data.files;
         parentPath = data.parent;
         crumb.replaceChildren();
         crumb.append(el("b", null, data.kind));
@@ -2505,10 +2537,17 @@ function buildPanel(node) {
           item.append(el("div", "k2b-name", d.name));
           item.append(el("div", "k2b-badge", String(d.images)));
           item.title = d.path + "（" + d.images + " 张图）";
-          item.onclick = () => { path = d.path; load(); };
+          item.onclick = () => { path = d.path; browseSel.clear(); load(); };
           kids.push(item);
         }
-        for (const f of data.files) {
+        const files = data.files.slice();
+        if (browseSort === "old") files.sort((a, b) => a.mtime - b.mtime);
+        else if (browseSort === "nameAsc") files.sort((a, b) => String(a.filename).localeCompare(String(b.filename), "zh"));
+        else if (browseSort === "nameDesc") files.sort((a, b) => String(b.filename).localeCompare(String(a.filename), "zh"));
+        else files.sort((a, b) => b.mtime - a.mtime);
+        pageFiles = files;
+
+        for (const f of files) {
           const item = el("div", "k2b-item");
           const img = el("img");
           img.loading = "lazy";
@@ -2518,8 +2557,24 @@ function buildPanel(node) {
             "&type=" + encodeURIComponent(data.kind) + "&preview=webp;70");
           img.alt = f.filename;
           item.append(img);
-          item.title = f.filename + "\n点一下存进词图库";
-          item.onclick = () => saveOne(item, f);
+          const key = keyOf(f);
+          const mark = el("div", "k2b-mark", "✓");
+          const paintMark = (on) => {
+            item.classList.toggle("k2b-on", on);
+            if (on) { if (!mark.isConnected) item.append(mark); } else { try { mark.remove(); } catch (e) { } }
+          };
+          if (browseMulti) {
+            item.title = f.filename + "\n点一下勾选 / 取消";
+            paintMark(browseSel.has(key));
+            item.onclick = () => {
+              if (browseSel.has(key)) browseSel.delete(key); else browseSel.add(key);
+              paintMark(browseSel.has(key));
+              paintSel();
+            };
+          } else {
+            item.title = f.filename + "\n点一下直接存进词图库";
+            item.onclick = () => saveOne(item, f);
+          }
           kids.push(item);
         }
         gridBox.replaceChildren(...kids);
@@ -2529,12 +2584,72 @@ function buildPanel(node) {
           gridBox.append(el("div", "k2b-empty",
             "共 " + data.total + " 张，只显示最新的 " + data.files.length + " 张"));
         }
+        paintSel();
       };
+
+      const paintSel = () => {
+        footRow.style.display = browseMulti ? "" : "none";
+        saveSelBtn.textContent = "存档选中 (" + browseSel.size + ")";
+        saveSelBtn.disabled = browseMulti && browseSel.size === 0;
+        selAllBtn.disabled = !pageFiles.length;
+        selNoneBtn.disabled = browseSel.size === 0;
+      };
+
+      const saveSelected = async () => {
+        const keys = Array.from(browseSel);
+        if (!keys.length || busy) return;
+        busy = true;
+        let ok = 0;
+        let fail = 0;
+        footNote.textContent = "";
+        for (let i = 0; i < keys.length; i++) {
+          const key = keys[i];
+          const cut = key.indexOf("|");
+          const sub = cut < 0 ? "" : key.slice(0, cut);
+          const name = cut < 0 ? key : key.slice(cut + 1);
+          saveSelBtn.textContent = "存档中 " + (i + 1) + "/" + keys.length;
+          try {
+            await gReq("/luori/k2/browse/save", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ kind, subfolder: sub, filename: name }),
+            });
+            ok += 1;
+          } catch (e) {
+            fail += 1;
+          }
+        }
+        browseSel.clear();
+        busy = false;
+        footNote.textContent = fail ? "成功 " + ok + " 张，失败 " + fail + " 张" : "已存 " + ok + " 张";
+        await load();
+      };
+
+      browseSortSel.onchange = () => {
+        browseSort = browseSortSel.value;
+        if (lastData) paint(lastData);
+      };
+      multiBtn.onclick = () => {
+        browseMulti = !browseMulti;
+        multiBtn.classList.toggle("pri", browseMulti);
+        browseSel.clear();
+        if (lastData) paint(lastData);
+      };
+      selAllBtn.onclick = () => {
+        for (const f of pageFiles) browseSel.add(keyOf(f));
+        if (lastData) paint(lastData);
+      };
+      selNoneBtn.onclick = () => {
+        browseSel.clear();
+        if (lastData) paint(lastData);
+      };
+      saveSelBtn.onclick = () => saveSelected();
 
       kindOut.onclick = () => {
         if (kind === "output") return;
         kind = "output";
         path = "";
+        browseSel.clear();
         paintKind();
         load();
       };
@@ -2542,11 +2657,13 @@ function buildPanel(node) {
         if (kind === "input") return;
         kind = "input";
         path = "";
+        browseSel.clear();
         paintKind();
         load();
       };
       up.onclick = () => {
         path = parentPath === null ? "" : parentPath;
+        browseSel.clear();
         load();
       };
       closeBtn.onclick = () => conf.remove();
