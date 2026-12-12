@@ -645,6 +645,40 @@ def _image_graph(data_bytes):
     return None
 
 
+def _replay_picker(graph):
+    """从图里的数字种子把抽卡器抽到的词复现出来。
+
+    抽卡类的提示词是**运行时输出**，不会写进 PNG 的 prompt 图（图里只有 seed 和开关）。
+    既然取词是 random.Random(seed) 决定的，用同样的输入重跑一遍就能拿回同一段文字。
+    """
+    spec = None
+    for nid in sorted(graph, key=_node_key):
+        item = graph.get(nid)
+        if isinstance(item, dict) and str(item.get("class_type") or "") == "Krea2PromptPicker":
+            spec = item
+            break
+    if spec is None:
+        return ""
+    ins = spec.get("inputs")
+    if not isinstance(ins, dict):
+        return ""
+    kwargs = {}
+    for key, val in ins.items():
+        if isinstance(val, (list, tuple, dict)):
+            continue          # 连线是运行时值，复现不了
+        kwargs[key] = val
+    try:
+        from .nodes_krea2 import Krea2PromptPicker
+        out = Krea2PromptPicker().pick(**kwargs)
+    except Exception:
+        return ""
+    if isinstance(out, dict):
+        result = out.get("result")
+        if isinstance(result, (list, tuple)) and result:
+            return str(result[0] or "").strip()
+    return ""
+
+
 def meta_from_image(data_bytes):
     """手动导入的图片：读它自己带的生成参数，返回 {prompt, seed, params, stages}。
 
@@ -664,6 +698,9 @@ def meta_from_image(data_bytes):
             text = rows[0] if rows else ""
     except Exception:
         text = ""
+    if not text:
+        # 落日抽卡器抽到的词是运行时输出，图里没存；按种子复现同一段
+        text = _replay_picker(graph)
     try:
         extracted = _extract_from_graph(graph, entry)
     except Exception:
@@ -694,7 +731,8 @@ def add_upload(data_bytes, prompt, filename="", source="手动"):
         meta = {}
     if not text:
         text = str(meta.get("prompt") or "").strip()
-    if not text:
+    if not text and not (meta.get("params") or meta.get("stages")):
+        # 图里既没文字也没参数：这才真是「没有元数据」
         raise ValueError("empty_prompt")
     with _save_lock:
         data = _read()
