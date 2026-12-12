@@ -493,12 +493,68 @@ def _graph_texts(graph, chain):
     return found
 
 
+_TEXT_WIDGETS = ("prompt", "text", "string", "value", "input_text", "text1", "text2", "text_a", "text_b")
+_TEXT_LINKS = ("conditioning", "positive")
+
+
+def _node_text(graph, nid, seen=None):
+    """A node's own text widgets, following wired text/conditioning inputs upstream."""
+    key = str(nid)
+    seen = set() if seen is None else seen
+    if key in seen or len(seen) > 32:
+        return ""
+    seen.add(key)
+    spec = graph.get(key)
+    ins = spec.get("inputs") if isinstance(spec, dict) else None
+    if not isinstance(ins, dict):
+        return ""
+    parts = []
+    for name in _TEXT_WIDGETS + _TEXT_LINKS:
+        if name not in ins:
+            continue
+        val = ins.get(name)
+        if isinstance(val, str):
+            s = val.strip()
+            if s and not s.startswith("（未开启"):
+                parts.append(s)
+        elif isinstance(val, (list, tuple)) and len(val) == 2:
+            s = _node_text(graph, val[0], seen)
+            if s:
+                parts.append(s)
+    return "\n".join(parts)
+
+
+def _positive_texts(graph, limit=6):
+    """The text that actually reached a sampler's positive conditioning."""
+    found = []
+    for nid in sorted(graph, key=_node_key):
+        spec = graph.get(nid)
+        ins = spec.get("inputs") if isinstance(spec, dict) else None
+        if not isinstance(ins, dict):
+            continue
+        val = ins.get("positive")
+        if not (isinstance(val, (list, tuple)) and len(val) == 2):
+            continue
+        s = _node_text(graph, val[0])
+        if s and s not in found:
+            found.append(s)
+        if len(found) >= limit:
+            break
+    return found
+
+
 def auto_prompt(prompt_id):
     graph, entry = _prompt_graph(prompt_id)
     if graph is None:
         return ""
     chain = _chain_nodes(graph, entry)
-    rows = _outputs_text(entry, chain)
+    rows = []
+    for s in _positive_texts(graph):
+        if s not in rows:
+            rows.append(s)
+    for s in _outputs_text(entry, chain):
+        if not any(s in r for r in rows):
+            rows.append(s)
     for s in _graph_texts(graph, chain):
         if not any(s in r for r in rows):
             rows.append(s)

@@ -2409,10 +2409,15 @@ function buildPanel(node) {
       const byName = (x, y) => String(x.prompt || "").localeCompare(String(y.prompt || ""), "zh");
       const byTime = (x, y) => String(x.created || "").localeCompare(String(y.created || ""));
       list.sort((a, b) => {
-        const sa = a.star ? 1 : 0;
-        const sb = b.star ? 1 : 0;
-        if (sa !== sb) return sb - sa;
-        if (gallerySort === "old") return byTime(a, b);
+        const byStar = () => {
+          const sa = a.star ? 1 : 0;
+          const sb = b.star ? 1 : 0;
+          return sb - sa;
+        };
+        if (gallerySort === "old") return byTime(a, b) || byStar();
+        if (gallerySort === "new") return byTime(b, a) || byStar();
+        const star = byStar();
+        if (star) return star;
         if (gallerySort === "nameAsc") return byName(a, b);
         if (gallerySort === "nameDesc") return byName(b, a);
         if (gallerySort === "seedAsc") return (Number(a.seed) || 0) - (Number(b.seed) || 0);
@@ -2850,10 +2855,19 @@ app.registerExtension({
     node.__k2StableH = k2Measure(node, root) || k2Height(node);
 
     bindDrawFeed();
-    const regFeed = () => { if (node.id != null) DRAW_MAP.set(node.id, applyDraw); };
+    const regFeed = () => {
+      if (node.id == null) return;
+      DRAW_MAP.set(node.id, applyDraw);
+      DRAW_MAP.set(String(node.id), applyDraw);   // executed 事件里的 d.node 是字符串
+    };
     regFeed();
     setTimeout(regFeed, 300);
-    chain(node, "onRemoved", function () { try { DRAW_MAP.delete(node.id); } catch (e) { } });
+    chain(node, "onRemoved", function () {
+      try {
+        DRAW_MAP.delete(node.id);
+        DRAW_MAP.delete(String(node.id));
+      } catch (e) { }
+    });
     chain(node, "onExecuted", function (msg) {
       const t = msg && msg.text;
       const arr = Array.isArray(t) ? t : (t != null ? [t] : []);

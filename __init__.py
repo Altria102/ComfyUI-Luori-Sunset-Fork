@@ -9,6 +9,20 @@ from .nodes_lr import SunsetLRPromptBuilder
 from . import k2_gallery
 from .nodes_gallery_save import LuoriGallerySaver
 
+# 取词/构建类节点：ComfyUI 命中缓存时不会重新执行，也就不会再发 "executed" 事件，
+# 节点面板上的文字只在第一次运行时出现、之后不再刷新。标上 HAS_INTERMEDIATE_OUTPUT，
+# ComfyUI 就会把上一次缓存的 UI 文本回放给前端（execution.py 的 emit_cached_output）。
+for _ui_cls in (
+    Krea2PromptPicker,
+    ZImagePromptGeneratorNode,
+    ZImagePromptLoaderNode,
+    ZImageFashionPresetLoaderNode,
+    SunsetNSPromptSelector,
+    SunsetLRPromptBuilder,
+):
+    _ui_cls.HAS_INTERMEDIATE_OUTPUT = True
+del _ui_cls
+
 __version__ = "1.1.0"
 
 NODE_CLASS_MAPPINGS = {
