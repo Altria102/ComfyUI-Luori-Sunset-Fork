@@ -234,6 +234,23 @@ const zsWarm = () => {
 };
 
 let zsPend = null;
+const ZS_APPLY = new Map();
+let zsFeedBound = false;
+// 直接听原始 executed 事件画面板：不依赖 App 内部的作业归属校验
+// （部分执行时那段校验可能直接 return，onExecuted 就不会被调用）
+const zsBindFeed = () => {
+  if (zsFeedBound) return;
+  zsFeedBound = true;
+  try {
+    api.addEventListener("executed", (ev) => {
+      const d = (ev && ev.detail) || ev;
+      if (!d || d.node == null) return;
+      const fn = ZS_APPLY.get(String(d.node));
+      if (!fn) return;
+      try { fn(d.output || d); } catch (e) { }
+    });
+  } catch (e) { }
+};
 let zsHooked = false;
 const zsHint = (nodeId, msg) => {
   try {
@@ -2392,63 +2409,64 @@ function install(node) {
     root.addEventListener("pointerdown", zsWarm, { passive: true });
   }
 
-  if (cls === "ZImagePromptLoaderNode") {
-    chain(node, "onExecuted", (out) => {
-      try {
+  const applyOut = (n, out) => {
+    try {
+      if (cls === "ZImagePromptLoaderNode") {
         const raw = out && out.text;
         const arr = Array.isArray(raw) ? raw : (raw != null ? [raw] : []);
         const text = arr.length ? String(arr[arr.length - 1] || "") : "";
         if (!text) return;
         const sd = Number(Array.isArray(out.seed) ? out.seed[0] : out.seed) || 0;
-        if (!node.properties) node.properties = {};
-        if (!Array.isArray(node.properties.__zsHist)) node.properties.__zsHist = [];
-        node.properties.__zsHist.push({ text, at: Date.now(), seed: sd });
-        if (node.properties.__zsHist.length > 20) {
-          node.properties.__zsHist.splice(0, node.properties.__zsHist.length - 20);
+        if (!n.properties) n.properties = {};
+        if (!Array.isArray(n.properties.__zsHist)) n.properties.__zsHist = [];
+        // onExecuted 与原始 executed 两条路可能都到，同一段文字一秒内只记一次
+        const lastHist = n.properties.__zsHist[n.properties.__zsHist.length - 1];
+        if (!lastHist || lastHist.text !== text || Date.now() - (lastHist.at || 0) > 1000) {
+          n.properties.__zsHist.push({ text, at: Date.now(), seed: sd });
+        }
+        if (n.properties.__zsHist.length > 20) {
+          n.properties.__zsHist.splice(0, n.properties.__zsHist.length - 20);
         }
         zsPend = {
           text: text,
           seed: sd ? String(sd) : "",
           source: "文生图",
-          nodeId: node.id,
+          nodeId: n.id,
           at: Date.now(),
         };
         zsBeep();
-        if (typeof node.__zsPaintBar === "function") node.__zsPaintBar();
-      } catch (e) { }
-    });
-  }
-
-  if (cls === "SunsetNSPromptSelector") {
-    chain(node, "onExecuted", (out) => {
-      try {
-        node.__zsNSOut = {
+        if (typeof n.__zsPaintBar === "function") n.__zsPaintBar();
+        return;
+      }
+      if (cls === "SunsetNSPromptSelector") {
+        n.__zsNSOut = {
           pos: out?.positive?.[0] ?? "",
           neg: out?.negative?.[0] ?? "",
         };
-        built.sync?.();
-        relayout(node, node.__zsCtx?.root);
-      } catch (e) { }
-    });
-  }
-
-  if (cls === "SunsetLRPromptBuilder") {
-    chain(node, "onExecuted", (out) => {
-      try {
+        if (n.__zsCtx && n.__zsCtx.sync) n.__zsCtx.sync();
+        relayout(n, n.__zsCtx && n.__zsCtx.root);
+        return;
+      }
+      if (cls === "SunsetLRPromptBuilder") {
         const src = (typeof app !== "undefined" && app?.nodeOutputs
-          ? (app.nodeOutputs[String(node.id)] || app.nodeOutputs[node.id]) : null) || out || {};
+          ? (app.nodeOutputs[String(n.id)] || app.nodeOutputs[n.id]) : null) || out || {};
         const pickv = (k) => (Array.isArray(src?.[k]) ? src[k][0] : src?.[k]);
-        node.__zsLROut = {
+        n.__zsLROut = {
           zh: String(pickv("中文提示词") ?? ""),
           en: String(pickv("英文提示词") ?? ""),
           w: Number(pickv("推荐宽度") ?? 0) || 0,
           h: Number(pickv("推荐高度") ?? 0) || 0,
         };
-        built.sync?.();
-        relayout(node, node.__zsCtx?.root);
-      } catch (e) {  }
-    });
-  }
+        if (n.__zsCtx && n.__zsCtx.sync) n.__zsCtx.sync();
+        relayout(n, n.__zsCtx && n.__zsCtx.root);
+      }
+    } catch (e) { }
+  };
+  zsBindFeed();
+  chain(node, "onExecuted", (out) => applyOut(node, out));
+  const zsKey = String(node.id);
+  ZS_APPLY.set(zsKey, (out) => applyOut(node, out));
+  chain(node, "onRemoved", function () { try { ZS_APPLY.delete(zsKey); } catch (e) { } });
 
   let dm = null;
   if (typeof node.addDOMWidget === "function") {

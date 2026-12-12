@@ -285,9 +285,11 @@ function bindDrawFeed() {
     app.api.addEventListener("executed", (ev) => {
       const d = (ev && ev.detail) || ev;
       if (!d) return;
-      const fn = d.node != null ? DRAW_MAP.get(d.node) : null;
+      const fn = DRAW_MAP.get(d.node) || DRAW_MAP.get(String(d.node));
       if (!fn) return;
-      const t = d.text;
+      // executed 的载荷是 {node, display_node, output, prompt_id}，文本在 output.text 里
+      const out = d.output || d;
+      const t = out.text;
       const arr = Array.isArray(t) ? t : (t != null ? [t] : []);
       if (!arr.length) return;
       try { fn(arr[arr.length - 1]); } catch (e) { }
