@@ -2346,9 +2346,9 @@ function buildPanel(node) {
       file.type = "file";
       file.accept = "image/*";
       file.className = "k2g-file";
-      const l2 = el("label", "k2g-lb", "提示词");
+      const l2 = el("label", "k2g-lb", "提示词（留空则自动读图片里的元数据）");
       const ta = el("textarea", "k2g-in");
-      ta.placeholder = "粘贴提示词…";
+      ta.placeholder = "粘贴提示词…（留空也能存：会读图里 ComfyUI 写的参数和提示词）";
       const bar2 = el("div", "k2g-cb");
       const cancel = el("button", "k2g-btn", "取消");
       const save = el("button", "k2g-btn pri", "保存到词图库");
@@ -2356,7 +2356,6 @@ function buildPanel(node) {
       cancel.onclick = () => conf.remove();
       save.onclick = async () => {
         if (!file.files || !file.files[0]) { file.style.outline = "1px solid #FF3D71"; return; }
-        if (!ta.value.trim()) { ta.style.outline = "1px solid #FF3D71"; return; }
         save.disabled = true;
         save.textContent = "保存中…";
         const fd = new FormData();
@@ -2368,6 +2367,12 @@ function buildPanel(node) {
           await load();
         } catch (e) {
           save.disabled = false;
+          if (e.message === "empty_prompt") {
+            save.textContent = "图里没有元数据，填一下提示词";
+            ta.style.outline = "1px solid #FF3D71";
+            ta.focus();
+            return;
+          }
           save.textContent = e.message === "full" ? "已满 1000 条" : "保存失败";
         }
       };

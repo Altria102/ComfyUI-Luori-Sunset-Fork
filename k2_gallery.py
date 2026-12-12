@@ -1,4 +1,5 @@
 import asyncio
+import io
 import json
 import os
 import re
@@ -368,10 +369,7 @@ def _build_stages(graph, ids, chain):
     return out
 
 
-def _extract_all(prompt_id):
-    graph, entry = _prompt_graph(prompt_id)
-    if graph is None:
-        return {"params": {}, "stages": []}
+def _extract_from_graph(graph, entry):
     out = {}
     fields = {"steps": "steps", "cfg": "cfg", "sampler_name": "sampler",
               "scheduler": "scheduler", "denoise": "denoise"}
@@ -410,6 +408,13 @@ def _extract_all(prompt_id):
         out["loras"] = ", ".join(loras)
     chain = _chain_nodes(graph, entry)
     return {"params": out, "stages": _build_stages(graph, sampler_ids, chain)}
+
+
+def _extract_all(prompt_id):
+    graph, entry = _prompt_graph(prompt_id)
+    if graph is None:
+        return {"params": {}, "stages": []}
+    return _extract_from_graph(graph, entry)
 
 
 def _extract_params(prompt_id):
@@ -613,12 +618,84 @@ def add_item(prompt, seed="", source="", rarity="", prompt_id="", require_image=
         return _public(row)
 
 
+def _image_graph(data_bytes):
+    """ComfyUI 写进图片里的 API 格式 prompt 图；图里没元数据就返回 None。"""
+    try:
+        with Image.open(io.BytesIO(data_bytes)) as image:
+            info = {}
+            try:
+                info.update(getattr(image, "text", None) or {})
+            except Exception:
+                pass
+            for key, val in (image.info or {}).items():
+                if isinstance(val, str):
+                    info.setdefault(key, val)
+    except Exception:
+        return None
+    for key in ("prompt", "Prompt", "PROMPT"):
+        raw = info.get(key)
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        try:
+            data = json.loads(raw)
+        except Exception:
+            continue
+        if isinstance(data, dict) and data:
+            return data
+    return None
+
+
+def meta_from_image(data_bytes):
+    """手动导入的图片：读它自己带的生成参数，返回 {prompt, seed, params, stages}。
+
+    和自动存档走同一套提取逻辑，区别只是图从哪来：
+    自动存档从 ComfyUI 的运行历史拿 prompt 图，这里从图片自带的 PNG 元数据拿。
+    """
+    graph = _image_graph(data_bytes)
+    if not graph:
+        return {}
+    entry = {"prompt": [0, "", graph, {}, []], "outputs": {}}
+    text = ""
+    try:
+        rows = _positive_texts(graph)
+        text = rows[0] if rows else ""
+        if not text:
+            rows = _graph_texts(graph, None)
+            text = rows[0] if rows else ""
+    except Exception:
+        text = ""
+    try:
+        extracted = _extract_from_graph(graph, entry)
+    except Exception:
+        extracted = {"params": {}, "stages": []}
+    stages = extracted.get("stages") or []
+    seed = ""
+    for st in stages:
+        val = st.get("seed") if isinstance(st, dict) else None
+        if val not in (None, ""):
+            seed = str(val)
+            break
+    return {
+        "prompt": text,
+        "seed": seed,
+        "params": extracted.get("params") or {},
+        "stages": stages,
+    }
+
+
 def add_upload(data_bytes, prompt, filename="", source="手动"):
-    text = str(prompt or "").strip()
-    if not text:
-        raise ValueError("empty_prompt")
     if len(data_bytes) > MAX_UPLOAD:
         raise OverflowError("too_large")
+    text = str(prompt or "").strip()
+    meta = {}
+    try:
+        meta = meta_from_image(data_bytes) or {}
+    except Exception:
+        meta = {}
+    if not text:
+        text = str(meta.get("prompt") or "").strip()
+    if not text:
+        raise ValueError("empty_prompt")
     with _save_lock:
         data = _read()
         items = data.get("items", [])
@@ -627,13 +704,13 @@ def add_upload(data_bytes, prompt, filename="", source="手动"):
         row = {
             "id": _new_id(),
             "prompt": text,
-            "seed": "",
+            "seed": str(meta.get("seed") or ""),
             "source": str(source or "手动"),
             "rarity": "",
             "created": _now(),
             "star": False,
-            "params": {},
-            "stages": [],
+            "params": meta.get("params") or {},
+            "stages": meta.get("stages") or [],
             "image": {"filename": str(filename or "")},
             "thumb": "",
             "stored": "",
