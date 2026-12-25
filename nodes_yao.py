@@ -24,7 +24,8 @@ _TOTAL = max(1, _F["total"])
 class LuoriPhotosetNode:
     CATEGORY = "落日/写真集"
     FUNCTION = "run"
-    OUTPUT_NODE = True
+    # 取词节点不作为输出节点：未连线时不被整图运行顺带执行；连进工作流或「执行到此处」照常
+    OUTPUT_NODE = False
 
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("提示词",)
