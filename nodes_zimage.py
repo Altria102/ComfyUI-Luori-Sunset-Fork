@@ -416,7 +416,9 @@ class ZImagePromptGeneratorNode:
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("prompt",)
     FUNCTION = "generate"
-    OUTPUT_NODE = True
+    # 不再声明为输出节点：未连线到任何下游时，整图运行不会顺带把它执行掉。
+    # 接进工作流后照常作为依赖执行；单独「执行到此处」也能抽卡。
+    OUTPUT_NODE = False
 
 
     def generate(self, **kw):
@@ -802,7 +804,7 @@ class ZImagePromptLoaderNode:
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("prompt",)
     FUNCTION = "load_prompt"
-    OUTPUT_NODE = True
+    OUTPUT_NODE = False
 
     def _resolve_library(self, filename):
         fn = str(filename or "").strip()
@@ -893,7 +895,7 @@ class ZImageFashionPresetLoaderNode:
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("prompt",)
     FUNCTION = "load_preset"
-    OUTPUT_NODE = True
+    OUTPUT_NODE = False
 
     def load_preset(self, 预设选择, 润色模式, seed):
         rng = random.Random(seed or None)
